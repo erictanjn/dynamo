@@ -6,6 +6,7 @@
 use dynamo_kv_router::plugins::worker_selection::*;
 use std::sync::Arc;
 
+use super::l3_restore::L3RestoreCost;
 use super::{Preset, policy_for_role};
 
 /// Policy type of the `kvcr` preset, selected under a `worker_selection` role.
@@ -21,6 +22,7 @@ struct Parameters {
     host_cache_hit_weight: Option<f64>,
     disk_cache_hit_weight: Option<f64>,
     shared_cache_multiplier: Option<f64>,
+    l3_restore_cost: Option<L3RestoreCost>,
     router_temperature: Option<f64>,
 }
 
@@ -34,6 +36,8 @@ pub(super) struct PolicyParameters {
     pub(super) host_cache_hit_weight: f64,
     pub(super) disk_cache_hit_weight: f64,
     pub(super) shared_cache_multiplier: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) l3_restore_cost: Option<L3RestoreCost>,
     pub(super) router_temperature: f64,
 }
 
@@ -66,6 +70,11 @@ impl Parameters {
                     "{name} must be finite and non-negative"
                 )));
             }
+        }
+        if let Some(model) = self.l3_restore_cost {
+            model
+                .validate()
+                .map_err(WorkerSelectionPolicyProviderError::new)?;
         }
         Ok(())
     }
@@ -111,6 +120,7 @@ impl Parameters {
             router_temperature: self
                 .router_temperature
                 .unwrap_or(config.router_temperature()),
+            l3_restore_cost: self.l3_restore_cost,
         }
     }
 }

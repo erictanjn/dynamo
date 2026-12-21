@@ -3,6 +3,7 @@
 
 //! Cache and load cost calculation. The host owns snapshots and validates finite scores.
 
+use super::l3_restore::PreparedL3RestoreCost;
 use super::parameters::PolicyParameters;
 use dynamo_kv_router::plugins::worker_selection::*;
 
@@ -14,7 +15,7 @@ pub(super) fn build(
 ) -> Box<dyn WorkerScorer> {
     match (
         config.decode_active_request_weight != 0.0,
-        config.shared_cache_multiplier != 0.0,
+        config.shared_cache_multiplier != 0.0 || config.l3_restore_cost.is_some(),
     ) {
         (false, false) => Box::new(DefaultScorer::<false, false>::new(config, worker_label)),
         (false, true) => Box::new(DefaultScorer::<false, true>::new(config, worker_label)),
@@ -29,6 +30,7 @@ pub(super) struct DefaultScorer<const REQUEST_COST: bool, const SHARED_CREDIT: b
     host_cache_hit_weight: f64,
     disk_cache_hit_weight: f64,
     shared_cache_multiplier: f64,
+    l3_restore_cost: Option<PreparedL3RestoreCost>,
     decode_active_request_weight: f64,
     prefill_load_scale: f64,
     is_decode: bool,
@@ -81,6 +83,9 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool>
             host_cache_hit_weight: config.host_cache_hit_weight,
             disk_cache_hit_weight: config.disk_cache_hit_weight,
             shared_cache_multiplier: config.shared_cache_multiplier,
+            l3_restore_cost: config
+                .l3_restore_cost
+                .map(|model| model.prepare(config.shared_cache_multiplier)),
             decode_active_request_weight: config.decode_active_request_weight,
             prefill_load_scale: config.prefill_load_scale,
             is_decode: worker_label == "decode",
@@ -144,7 +149,13 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool>
                     let local = device + cache.host_overlap_blocks() + cache.disk_overlap_blocks();
                     hits.loadable_beyond(local.round().max(0.0) as u32)
                 });
-                self.shared_cache_multiplier * (shared as f64 + copyable)
+                if let Some(model) = &self.l3_restore_cost {
+                    let tokens = f64::from(shared) * f64::from(request.block_size());
+                    prepared.block_size.divide(model.net_credit(tokens))
+                        + self.shared_cache_multiplier * copyable
+                } else {
+                    self.shared_cache_multiplier * (shared as f64 + copyable)
+                }
             } else {
                 // Preserve signed zero when the configured weight is -0.0.
                 self.shared_cache_multiplier
@@ -179,6 +190,7 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool>
                 host_cache_hit_weight = self.host_cache_hit_weight,
                 disk_cache_hit_weight = self.disk_cache_hit_weight,
                 shared_cache_multiplier = self.shared_cache_multiplier,
+                l3_restore_cost_enabled = self.l3_restore_cost.is_some(),
                 credit,
                 "Native cache credit"
             );

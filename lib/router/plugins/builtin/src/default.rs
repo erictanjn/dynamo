@@ -4,6 +4,7 @@
 //! The default KV policy, composed from a scorer and a picker using the public plugin API.
 
 mod kvcr;
+mod l3_restore;
 mod parameters;
 mod picker;
 mod scorer;
@@ -61,7 +62,7 @@ pub fn kvcr_policy(config: SelectionConfig, worker_label: &'static str) -> Worke
 /// This is the map that `default_factory` exposes through `runtime_config()` at revision 0 and
 /// that `PATCH /router_policy` patches: the startup values resolved from `config`, with cache
 /// credits forced to zero on plain decode workers (decode without conditional disaggregation).
-/// Keys are the policy parameter names, and every value is a JSON number. A selected policy
+/// Keys are the policy parameter names; the optional L3 profile is a JSON object. A selected policy
 /// instance's own `parameters` are not applied: this describes the factory with no instance.
 pub fn startup_policy_parameters(
     config: &SelectionConfig,
@@ -154,6 +155,7 @@ fn role_parameters(
             host_cache_hit_weight: 0.0,
             disk_cache_hit_weight: 0.0,
             shared_cache_multiplier: 0.0,
+            l3_restore_cost: None,
             ..parameters
         }
     } else {

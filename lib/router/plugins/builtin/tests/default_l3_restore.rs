@@ -1,0 +1,162 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+mod support;
+
+use dynamo_kv_router::config::KvRouterConfig;
+use dynamo_kv_router::plugins::host::RouterPluginRegistryHostExt;
+use dynamo_kv_router::plugins::worker_selection::*;
+use dynamo_scheduler::host::WorkerSelector;
+use serde_json::json;
+use support::*;
+
+fn profile() -> serde_json::Value {
+    json!({
+        "ms_per_q_token": 0.05896678305905126,
+        "intercept_ms": 381.15862558129953,
+        "slope_ms_per_token": 0.004546336639186106,
+        "min_tokens": 3200,
+        "max_tokens": 684800
+    })
+}
+
+#[test]
+fn calibrated_credit_changes_only_the_shared_restore_tradeoff() {
+    for (e, gpu_load, old_worker, calibrated_worker) in [
+        (60800, 20000, 0, 1), // A cheaper restore justifies leaving the busy GPU.
+        (3200, 5000, 1, 0),   // Fixed restore overhead prevents a small-prefix drift.
+    ] {
+        let (workers, mut request) = fixture(2, e + 6400);
+        request.overlap = Default::default();
+        request.shared_cache_hits = Some(SharedCacheHits::from_ranges(
+            std::iter::once(0..(e / 3200) as u32).collect(),
+        ));
+        for (worker, load) in &mut request.worker_loads {
+            *load = Default::default();
+            let device = if worker.worker_id == 0 { e / 3200 } else { 0 };
+            load.active_prefill_tokens = if worker.worker_id == 0 { gpu_load } else { 0 };
+            request
+                .overlap
+                .tier_overlap_blocks
+                .device
+                .insert(*worker, device);
+            request
+                .overlap
+                .effective_overlap_blocks
+                .insert(*worker, device as f64);
+            request
+                .overlap
+                .effective_cached_tokens
+                .insert(*worker, device * 3200);
+        }
+        let config = KvRouterConfig {
+            overlap_score_credit: 1.0,
+            host_cache_hit_weight: 0.0,
+            disk_cache_hit_weight: 0.0,
+            shared_cache_multiplier: Some(0.25),
+            router_temperature: 0.0,
+            ..Default::default()
+        };
+        let old_policy =
+            dynamo_router_policies::default_policy(SelectionConfig::from(&config), "prefill");
+        let select = |policy: &WorkerSelectionPolicy| {
+            policy
+                .select_worker(selection_input(&workers, &request, 3200))
+                .unwrap()
+                .worker
+                .worker_id
+        };
+        assert_eq!(select(&old_policy), old_worker);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(
+            file.path(),
+            json!({"worker_selection": {"prefill": {
+                "type": "dynamo-default-cost-fn", "parameters": {
+                    "shared_cache_multiplier": 0.25, "l3_restore_cost": profile()
+                }
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let config = KvRouterConfig {
+            router_policy_config: Some(file.path().display().to_string()),
+            ..config
+        };
+        let mut registry = dynamo_router_policies::default_registry();
+        dynamo_router_policies::register(&mut registry).unwrap();
+        let factory = registry.resolve(&config).unwrap().unwrap();
+        let mut policy = factory(WorkerSelectionPolicyContext::new(
+            &SelectionConfig::from(&config),
+            WorkerType::Prefill,
+            RoutingPartitionRef::new("model", "default"),
+        ));
+        assert_eq!(select(&policy), calibrated_worker);
+        if e == 60800 {
+            let mut smaller_alpha = profile();
+            smaller_alpha["ms_per_q_token"] = json!(0.05896678305905126 / 2.0);
+            policy
+                .update_runtime_config(RuntimePolicyUpdate::patch(
+                    0,
+                    json!({"l3_restore_cost": smaller_alpha})
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ))
+                .unwrap();
+            assert_eq!(select(&policy), old_worker);
+            policy
+                .update_runtime_config(RuntimePolicyUpdate::reset(1))
+                .unwrap();
+            assert_eq!(select(&policy), calibrated_worker);
+        }
+        assert_eq!(select(&old_policy), old_worker);
+    }
+}
+
+#[test]
+fn named_startup_profile_is_validated_and_plain_decode_keeps_no_cache_inputs() {
+    let mut registry = dynamo_router_policies::default_registry();
+    dynamo_router_policies::register(&mut registry).unwrap();
+    let mut zero_alpha = profile();
+    zero_alpha["ms_per_q_token"] = json!(0.0);
+    let mut unknown_key = profile();
+    unknown_key["ms_per_token"] = json!(1.0);
+    for (model, succeeds) in [(profile(), true), (zero_alpha, false), (unknown_key, false)] {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let policy = json!({"type": "dynamo-default-cost-fn", "parameters": {
+            "shared_cache_multiplier": 0.25, "l3_restore_cost": model
+        }});
+        std::fs::write(
+            file.path(),
+            json!({"worker_selection": {
+                "prefill": policy, "decode": policy
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let config = KvRouterConfig {
+            router_policy_config: Some(file.path().display().to_string()),
+            ..Default::default()
+        };
+        let result = registry.resolve(&config);
+        assert_eq!(result.is_ok(), succeeds);
+        if let Ok(Some(factory)) = result {
+            for role in [WorkerType::Prefill, WorkerType::Decode] {
+                let policy = factory(WorkerSelectionPolicyContext::new(
+                    &SelectionConfig::from(&config),
+                    role,
+                    RoutingPartitionRef::new("model", "default"),
+                ));
+                let state = policy.runtime_config().unwrap();
+                assert_eq!(
+                    state.parameters().contains_key("l3_restore_cost"),
+                    role == WorkerType::Prefill
+                );
+                if role == WorkerType::Decode {
+                    assert!(!<WorkerSelectionPolicy as WorkerSelector<TestWorker>>::required_worker_inputs(&policy)
+                        .contains(WorkerInputs::CACHE));
+                }
+            }
+        }
+    }
+}
