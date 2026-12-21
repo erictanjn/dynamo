@@ -163,6 +163,25 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool>
                 + self.host_cache_hit_weight * cache.host_overlap_blocks()
                 + self.disk_cache_hit_weight * cache.disk_overlap_blocks()
                 + shared_credit;
+            tracing::trace!(
+                target: "dynamo_baseline_score",
+                request_id = request.info().request_id(),
+                worker = ?candidate.worker(),
+                estimated_overlap,
+                cached_tokens,
+                device,
+                host = cache.host_overlap_blocks(),
+                disk = cache.disk_overlap_blocks(),
+                shared_credit,
+                overlap_credit = prepared.overlap_credit,
+                decay,
+                min_prefill = prepared.min_prefill,
+                host_cache_hit_weight = self.host_cache_hit_weight,
+                disk_cache_hit_weight = self.disk_cache_hit_weight,
+                shared_cache_multiplier = self.shared_cache_multiplier,
+                credit,
+                "Native cache credit"
+            );
             (cached_tokens, credit)
         } else {
             (0, 0.0)
@@ -187,6 +206,27 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool>
             self.prefill_load_scale * prefill + load.decode_cost_blocks() + request_cost
         };
         let cost = logit * candidate.preferred_taint_multiplier().unwrap_or(1.0);
+        tracing::trace!(
+            target: "dynamo_baseline_score",
+            request_id = request.info().request_id(),
+            worker = ?candidate.worker(),
+            input_tokens = request.info().isl_tokens(),
+            active_prefill_tokens = load.active_prefill_tokens(),
+            active_requests = load.active_requests(),
+            decode_cost_blocks = load.decode_cost_blocks(),
+            load_available = load.is_available(),
+            cached_tokens,
+            credit,
+            request_cost,
+            prefill_load_scale = self.prefill_load_scale,
+            decode_active_request_weight = self.decode_active_request_weight,
+            tracks_prefill = request.tracks_prefill_tokens(),
+            decode_subtraction = prepared.needs_decode_subtraction,
+            preferred_taint_multiplier = candidate.preferred_taint_multiplier().unwrap_or(1.0),
+            logit,
+            cost,
+            "Native score result"
+        );
         Ok(cost)
     }
 }

@@ -25,15 +25,31 @@ impl ConcurrentRadixTreeCompressed {
         early_exit: bool,
         retain_kv_transfer_chain: bool,
     ) -> MatchDetails {
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "lookup_details_begin",
+            backend = "concurrent_radix",
+            ?sequence,
+            "Native physical index lookup"
+        );
         let next_child = sequence
             .first()
             .and_then(|&local_hash| self.root.child_snapshot(local_hash));
-        self.find_details_from_seq(
+        let result = self.find_details_from_seq(
             next_child,
             SliceHashSequence(sequence),
             early_exit,
             retain_kv_transfer_chain,
-        )
+        );
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "lookup_details_end",
+            backend = "concurrent_radix",
+            matches = ?result.overlap_scores,
+            consistency = "native concurrent traversal; no extra barrier",
+            "Native physical index lookup"
+        );
+        result
     }
 
     pub(super) fn find_details_from_seq<S: HashSequence>(

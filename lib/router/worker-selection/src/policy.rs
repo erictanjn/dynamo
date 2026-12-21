@@ -708,6 +708,26 @@ impl ComposedPolicyState {
                         WorkerSelectionPolicyError::NonFiniteCost { scorer_index, row }.into(),
                     );
                 }
+                tracing::trace!(
+                    target: "dynamo_baseline_candidates",
+                    request_id = request.info().request_id(),
+                    scorer_index,
+                    row,
+                    worker = ?unscored_candidates[row].worker,
+                    raw_cached_tokens = unscored_candidates[row].raw_cached_tokens,
+                    estimated_cached_tokens = unscored_candidates[row].cache.estimated_cached_tokens,
+                    device_overlap_blocks = unscored_candidates[row].cache.device_overlap_blocks,
+                    host_overlap_blocks = unscored_candidates[row].cache.host_overlap_blocks,
+                    disk_overlap_blocks = unscored_candidates[row].cache.disk_overlap_blocks,
+                    active_prefill_tokens = unscored_candidates[row].load.active_prefill_tokens,
+                    active_requests = unscored_candidates[row].load.active_requests,
+                    decode_cost_blocks = unscored_candidates[row].load.decode_cost_blocks,
+                    load_available = unscored_candidates[row].load.available,
+                    block_size = request.block_size(),
+                    contribution,
+                    cumulative_cost = cost,
+                    "Native scorer contribution"
+                );
                 scored.cost = cost;
             }
         }
@@ -799,6 +819,16 @@ impl ComposedPolicyState {
         };
         let info = request.info();
         log_scored_candidates(info.request_id(), worker_label, candidates, row);
+        tracing::trace!(
+            target: "dynamo_baseline_candidates",
+            request_id = info.request_id(),
+            worker_label,
+            selected_row = row,
+            candidate_count = candidates.len(),
+            selected_worker = ?candidate.worker,
+            selected_cost = candidate.cost,
+            "Native picker result"
+        );
         let trace = trace.map(|spec| {
             build_selection_trace(candidates, row, info.pinned_worker().is_some(), spec)
         });
@@ -851,7 +881,16 @@ impl RankVisitor for FilterRows<'_, '_> {
                 WorkerCandidate::new(&filter_candidate, *inputs, self.cache_snapshot, &info),
             ) {
                 Ok(true) => {}
-                Ok(false) => return false,
+                Ok(false) => {
+                    tracing::trace!(
+                        target: "dynamo_baseline_candidates",
+                        request_id = self.request.info().request_id(),
+                        worker = ?filter_candidate.worker,
+                        reason = "policy_filter_rejected",
+                        "Native filter result"
+                    );
+                    return false;
+                }
                 Err(policy_error) => {
                     self.error = Some(policy_error);
                     return true;

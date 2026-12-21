@@ -17,6 +17,7 @@ pub use model::{
 };
 
 mod model_manager;
+mod mooncake_store;
 pub mod router_policy;
 pub use model_manager::{ModelManager, ModelManagerError, UNKNOWN_METRIC_MODEL};
 

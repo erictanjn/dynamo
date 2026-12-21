@@ -1079,10 +1079,21 @@ impl<P: SequencePublisher + 'static> ActiveSequencesMultiWorker<P> {
             if self.request_index.booking_for(request_id) != Some(expected) {
                 return Ok(LifecycleMutationOutcome::NoChange);
             }
+            let observed_before =
+                tracing::enabled!(target: "dynamo_baseline_booking", tracing::Level::TRACE)
+                    .then(|| seq.worker_load_snapshot());
             let delta = seq.free(request_id, decay_now);
             let state_changed = delta.is_some();
             let load = delta.map(|delta| {
                 let load = seq.worker_load_snapshot();
+                tracing::trace!(
+                    target: "dynamo_baseline_booking",
+                    %request_id, ?worker, ?attempt_id,
+                    action = "release",
+                    before = ?observed_before,
+                    after = ?load,
+                    "Native booking mutation"
+                );
                 self.prompt_registry
                     .apply_membership_delta_and_load(worker, delta, load);
                 load
@@ -1193,11 +1204,22 @@ impl<P: SequencePublisher + 'static> ActiveSequencesMultiWorker<P> {
             if self.request_index.booking_for(request_id) != Some(expected) {
                 return Ok(PrefillCompletion::Unchanged);
             }
+            let observed_before =
+                tracing::enabled!(target: "dynamo_baseline_booking", tracing::Level::TRACE)
+                    .then(|| seq.worker_load_snapshot());
             let completion = seq.mark_prefill_completed(request_id, decay_now);
             if completion == PrefillCompletion::Unchanged {
                 return Ok(completion);
             }
             let load = seq.worker_load_snapshot();
+            tracing::trace!(
+                target: "dynamo_baseline_booking",
+                %request_id, ?worker, ?attempt_id,
+                action = "prefill_complete",
+                before = ?observed_before,
+                after = ?load,
+                "Native booking mutation"
+            );
             self.prompt_registry.replace_worker_load_state(worker, load);
             let lora_name = self
                 .replica_sync
@@ -1655,6 +1677,19 @@ impl<P: SequencePublisher + 'static> ActiveSequencesMultiWorker<P> {
                 })?;
             let slot = &table.slots[idx];
             let mut seq = slot.sequences.write();
+            let observed_before =
+                tracing::enabled!(target: "dynamo_baseline_booking", tracing::Level::TRACE)
+                    .then(|| seq.worker_load_snapshot());
+            tracing::trace!(
+                target: "dynamo_baseline_booking",
+                %request_id, ?worker, ?attempt_id,
+                action = "admit_begin",
+                before = ?observed_before,
+                "Native booking mutation"
+            );
+            let observed_request_id =
+                tracing::enabled!(target: "dynamo_baseline_booking", tracing::Level::TRACE)
+                    .then(|| request_id.clone());
             let outcome = seq.add_request_with_prefill_tracking(
                 request_id,
                 token_sequence,
@@ -1664,6 +1699,13 @@ impl<P: SequencePublisher + 'static> ActiveSequencesMultiWorker<P> {
                 decay_now,
             );
             let load = seq.worker_load_snapshot();
+            tracing::trace!(
+                target: "dynamo_baseline_booking",
+                request_id = ?observed_request_id, ?worker, ?attempt_id, action = "admit_end",
+                before = ?observed_before,
+                after = ?load,
+                "Native booking mutation"
+            );
             self.prompt_registry.apply_membership_delta_and_load(
                 worker,
                 outcome.membership_delta,

@@ -103,6 +103,7 @@ from .instrumented_scheduler import ENV_FPM_BENCHMARK_OUTPUT_PATH, ENV_FPM_WORKE
 from .kv_connector_protocols import (
     disable_hybrid_kv_cache_manager_for_incompatible_pd_connector,
 )
+from .mooncake_store import publish_mooncake_store
 from .multimodal_utils.cache_config import configure_multimodal_embedding_cache
 from .multimodal_utils.media_config import create_frontend_media_config
 from .multimodal_utils.models.nemotron_video_routing import (
@@ -971,6 +972,7 @@ async def register_vllm_model(
     dp_range = get_dp_range_for_worker(vllm_config)
     state_agent_enabled = state_agent_settings(config) is not None
     apply_data_parallel_runtime_config(runtime_config, dp_range)
+    publish_mooncake_store(runtime_config, vllm_config)
     publish_kv_hint_capabilities(
         runtime_config,
         config.engine_args,

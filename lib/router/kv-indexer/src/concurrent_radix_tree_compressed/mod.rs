@@ -337,17 +337,34 @@ impl ConcurrentRadixTreeCompressed {
         event: RouterEvent,
         counters: Option<&PreBoundEventCounters>,
     ) -> Result<(), KvCacheEventError> {
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "apply_begin",
+            backend = "concurrent_radix",
+            ?event,
+            "Native physical index mutation"
+        );
         let (worker_id, kv_event) = (event.worker_id, event.event);
         let (id, op) = (kv_event.event_id, kv_event.data);
         let worker = WorkerWithDpRank::new(worker_id, kv_event.dp_rank);
 
-        match op {
+        let result = match op {
             KvCacheEventData::Stored(op) => self.apply_stored(lookup, worker, op, id, counters),
             KvCacheEventData::Removed(op) => self.apply_removed(lookup, worker, op, id),
             KvCacheEventData::Cleared => {
                 self.erase_worker_coverage(lookup, WorkerRemovalTarget::DpRank(worker), true);
                 Ok(())
             }
-        }
+        };
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "apply_end",
+            backend = "concurrent_radix",
+            event_id = id,
+            ?worker,
+            success = result.is_ok(),
+            "Native physical index mutation"
+        );
+        result
     }
 }

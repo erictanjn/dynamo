@@ -40,6 +40,7 @@ use dynamo_runtime::{
 };
 
 use super::lora::LoadEstimatorSubscription;
+use crate::mooncake_store::MooncakeStoreSharedKvCache;
 use crate::shared_cache::HicacheSharedKvCache;
 use dynamo_frontend_protocols::types::{
     RealtimeBidirectionalEngine,
@@ -2536,6 +2537,12 @@ impl ModelManager {
                     Some(Arc::new(
                         self.hicache_cache_for(&endpoint, workers_with_configs.clone()),
                     ))
+                }
+                dynamo_worker_selection::host::SharedCacheType::MooncakeStore => {
+                    Some(Arc::new(MooncakeStoreSharedKvCache::new(
+                        workers_with_configs.clone(),
+                        worker_type == WorkerType::Prefill,
+                    )?))
                 }
             }
         } else {

@@ -19,6 +19,9 @@ pub enum SharedCacheType {
     None,
     /// HiCache L3 shared cache — queries sglang workers via the request plane.
     Hicache,
+    /// Shared residency queried directly from Mooncake Store.
+    #[serde(rename = "mooncake-store")]
+    MooncakeStore,
 }
 
 impl fmt::Display for SharedCacheType {
@@ -26,6 +29,7 @@ impl fmt::Display for SharedCacheType {
         match self {
             Self::None => f.write_str("none"),
             Self::Hicache => f.write_str("hicache"),
+            Self::MooncakeStore => f.write_str("mooncake-store"),
         }
     }
 }
@@ -37,8 +41,9 @@ impl FromStr for SharedCacheType {
         match s {
             "none" => Ok(Self::None),
             "hicache" => Ok(Self::Hicache),
+            "mooncake-store" => Ok(Self::MooncakeStore),
             _ => Err(format!(
-                "unknown shared_cache_type: {s:?}, expected 'none' or 'hicache'"
+                "unknown shared_cache_type: {s:?}, expected 'none', 'hicache', or 'mooncake-store'"
             )),
         }
     }

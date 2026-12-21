@@ -391,7 +391,20 @@ impl LocalKvIndexer {
     /// wait for the physical mutation to complete. Cleared is intentionally a stronger ordering
     /// barrier and waits for every affected physical indexer before it is recorded.
     pub async fn apply_event_with_buffer(&self, event: RouterEvent) -> Result<(), KvRouterError> {
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "received",
+            ?event,
+            "Native index event"
+        );
         self.apply_event_by_tier(&event).await?;
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "accepted_by_native_index",
+            completion_semantics = "enqueue except Cleared barrier",
+            ?event,
+            "Native index event"
+        );
         self.record_event(event);
         Ok(())
     }

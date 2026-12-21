@@ -32,8 +32,24 @@ fn apply_event_with_counters(
     let kind = EventKind::of(&event.event.data);
     let event_id = event.event.event_id;
     let worker_id = event.worker_id;
+    let dp_rank = event.event.dp_rank;
+    tracing::trace!(
+        target: "dynamo_baseline_index",
+        stage = "apply_begin",
+        backend = "single_radix",
+        ?event,
+        "Native physical index mutation"
+    );
     let result = trie.apply_event_with_counters(event, Some(counters));
     let result_is_ok = result.is_ok();
+    tracing::trace!(
+        target: "dynamo_baseline_index",
+        stage = "apply_end",
+        backend = "single_radix",
+        event_id, worker_id, dp_rank,
+        success = result_is_ok,
+        "Native physical index mutation"
+    );
     if tracing::enabled!(tracing::Level::TRACE) {
         let tree_size = trie.current_size();
         tracing::trace!(
@@ -527,6 +543,13 @@ impl KvIndexer {
                             }
 
                             Some(req) = match_rx.recv() => {
+                                tracing::trace!(
+                                    target: "dynamo_baseline_index",
+                                    stage = "lookup_begin",
+                                    backend = "single_radix",
+                                    sequence = ?req.sequence,
+                                    "Native physical index lookup"
+                                );
                                 #[cfg(feature = "bench")]
                                 let queue_wait = req.created_at.elapsed();
                                 #[cfg(feature = "bench")]
@@ -535,6 +558,13 @@ impl KvIndexer {
                                 #[cfg(feature = "bench")]
                                 let process_start = Instant::now();
                                 let matches = trie.find_matches(req.sequence, req.early_exit);
+                                tracing::trace!(
+                                    target: "dynamo_baseline_index",
+                                    stage = "lookup_end",
+                                    backend = "single_radix",
+                                    ?matches,
+                                    "Native physical index lookup"
+                                );
                                 #[cfg(feature = "bench")]
                                 let process_time = process_start.elapsed();
 
@@ -549,10 +579,24 @@ impl KvIndexer {
                             }
 
                             Some(req) = match_details_rx.recv() => {
+                                tracing::trace!(
+                                    target: "dynamo_baseline_index",
+                                    stage = "lookup_details_begin",
+                                    backend = "single_radix",
+                                    sequence = ?req.sequence,
+                                    "Native physical index lookup"
+                                );
                                 let matches = trie.find_match_details_with_options(
                                     req.sequence,
                                     req.early_exit,
                                     req.retain_kv_transfer_chain,
+                                );
+                                tracing::trace!(
+                                    target: "dynamo_baseline_index",
+                                    stage = "lookup_details_end",
+                                    backend = "single_radix",
+                                    matches = ?matches.overlap_scores,
+                                    "Native physical index lookup"
                                 );
                                 let _ = req.resp.send(matches);
                             }

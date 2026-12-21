@@ -104,7 +104,7 @@ impl Parameters {
                 inherited_cache_weight(config.shared_cache_multiplier().unwrap_or(
                     match config.shared_cache_type() {
                         SharedCacheType::None => 0.0,
-                        SharedCacheType::Hicache => 0.5,
+                        SharedCacheType::Hicache | SharedCacheType::MooncakeStore => 0.5,
                     },
                 ))
             }),

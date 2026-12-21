@@ -207,7 +207,23 @@ impl SyncIndexer for ConcurrentRadixTreeCompressed {
     }
 
     fn find_matches(&self, sequence: &[LocalBlockHash], early_exit: bool) -> OverlapScores {
-        self.find_matches_impl(sequence, early_exit)
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "lookup_begin",
+            backend = "concurrent_radix",
+            ?sequence,
+            "Native physical index lookup"
+        );
+        let result = self.find_matches_impl(sequence, early_exit);
+        tracing::trace!(
+            target: "dynamo_baseline_index",
+            stage = "lookup_end",
+            backend = "concurrent_radix",
+            matches = ?result,
+            consistency = "native concurrent traversal; no extra barrier",
+            "Native physical index lookup"
+        );
+        result
     }
 
     fn apply_anchor(

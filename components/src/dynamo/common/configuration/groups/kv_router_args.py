@@ -809,7 +809,7 @@ class KvRouterArgGroup(ArgGroup):
                 "using SGLang-compatible Mooncake key derivation."
             ),
             arg_type=str,
-            choices=["none", "hicache"],
+            choices=["none", "hicache", "mooncake-store"],
             env=self.env,
         )
         add_argument(
