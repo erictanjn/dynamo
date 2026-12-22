@@ -23,6 +23,7 @@ struct Parameters {
     disk_cache_hit_weight: Option<f64>,
     shared_cache_multiplier: Option<f64>,
     l3_restore_cost: Option<L3RestoreCost>,
+    l3_gpu_preservation_margin_ms: Option<f64>,
     router_temperature: Option<f64>,
 }
 
@@ -38,6 +39,7 @@ pub(super) struct PolicyParameters {
     pub(super) shared_cache_multiplier: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) l3_restore_cost: Option<L3RestoreCost>,
+    pub(super) l3_gpu_preservation_margin_ms: f64,
     pub(super) router_temperature: f64,
 }
 
@@ -64,6 +66,10 @@ impl Parameters {
             ("disk_cache_hit_weight", self.disk_cache_hit_weight),
             ("shared_cache_multiplier", self.shared_cache_multiplier),
             ("router_temperature", self.router_temperature),
+            (
+                "l3_gpu_preservation_margin_ms",
+                self.l3_gpu_preservation_margin_ms,
+            ),
         ] {
             if value.is_some_and(|value| !value.is_finite() || value < 0.0) {
                 return Err(WorkerSelectionPolicyProviderError::new(format!(
@@ -75,6 +81,21 @@ impl Parameters {
             model
                 .validate()
                 .map_err(WorkerSelectionPolicyProviderError::new)?;
+        }
+        if self
+            .l3_gpu_preservation_margin_ms
+            .is_some_and(|margin| margin > 0.0)
+        {
+            let model = self.l3_restore_cost.ok_or_else(|| {
+                WorkerSelectionPolicyProviderError::new(
+                    "l3_gpu_preservation_margin_ms requires l3_restore_cost",
+                )
+            })?;
+            if !(self.l3_gpu_preservation_margin_ms.unwrap() / model.ms_per_q_token).is_finite() {
+                return Err(WorkerSelectionPolicyProviderError::new(
+                    "l3_gpu_preservation_margin_ms must produce a finite token margin",
+                ));
+            }
         }
         Ok(())
     }
@@ -121,6 +142,7 @@ impl Parameters {
                 .router_temperature
                 .unwrap_or(config.router_temperature()),
             l3_restore_cost: self.l3_restore_cost,
+            l3_gpu_preservation_margin_ms: self.l3_gpu_preservation_margin_ms.unwrap_or(0.0),
         }
     }
 }

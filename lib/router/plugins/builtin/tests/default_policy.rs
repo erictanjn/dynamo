@@ -1056,7 +1056,8 @@ fn startup_policy_parameters_match_the_default_factory_for_every_role() {
                     expected.parameters(),
                     "role={role:?} conditional_disagg={conditional_disagg_enabled}"
                 );
-                assert_eq!(startup.len(), 8);
+                assert_eq!(startup.len(), 9);
+                assert_eq!(startup["l3_gpu_preservation_margin_ms"], 0.0);
                 assert!(startup.values().all(serde_json::Value::is_number));
             }
         }

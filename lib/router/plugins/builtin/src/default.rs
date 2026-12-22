@@ -3,6 +3,7 @@
 
 //! The default KV policy, composed from a scorer and a picker using the public plugin API.
 
+mod gpu_preservation;
 mod kvcr;
 mod l3_restore;
 mod parameters;
@@ -102,10 +103,18 @@ fn policy_with_rng(
     worker_label: &'static str,
     rng: Option<Arc<Mutex<fastrand::Rng>>>,
 ) -> WorkerSelectionPolicy {
-    let picker = Box::new(picker::DefaultPicker::new(
-        parameters.router_temperature,
-        rng,
-    ));
+    let default_picker = picker::DefaultPicker::new(parameters.router_temperature, rng);
+    let picker: Box<dyn WorkerPicker> = if parameters.l3_gpu_preservation_margin_ms > 0.0
+        && parameters.prefill_load_scale > 0.0
+        && worker_label != "decode"
+    {
+        Box::new(gpu_preservation::GpuPreservationPicker::new(
+            default_picker,
+            &parameters,
+        ))
+    } else {
+        Box::new(default_picker)
+    };
     let scorer = match preset {
         Preset::Default => scorer::build(&parameters, worker_label),
         Preset::Kvcr => kvcr::build(&parameters, worker_label),
@@ -156,6 +165,7 @@ fn role_parameters(
             disk_cache_hit_weight: 0.0,
             shared_cache_multiplier: 0.0,
             l3_restore_cost: None,
+            l3_gpu_preservation_margin_ms: 0.0,
             ..parameters
         }
     } else {
