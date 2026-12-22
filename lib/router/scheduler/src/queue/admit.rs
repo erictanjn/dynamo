@@ -288,6 +288,7 @@ impl<
         };
 
         let non_max_overlap_selection = selected.non_max_overlap_selection.take();
+        let policy_prefill_tokens = selected.selection.prefill_load_tokens;
         let response = selected.into_response(request);
 
         if !request.mode.is_tracked() {
@@ -311,11 +312,19 @@ impl<
             .expect("tracked mode always has a request ID")
             .to_string();
 
-        let prefill_load_hint = self.prefill_load_hint_for(
-            request.isl_tokens,
-            response.cached_tokens,
-            request.track_prefill_tokens,
-        );
+        let prefill_load_hint = match policy_prefill_tokens {
+            Some(tokens) if request.track_prefill_tokens => Some(PrefillLoadHint {
+                initial_effective_prefill_tokens: tokens,
+                // Equivalent work includes restore blocking; a compute-only estimator
+                // must not decay that reservation before the actual prefill completes.
+                expected_prefill_duration: None,
+            }),
+            _ => self.prefill_load_hint_for(
+                request.isl_tokens,
+                response.cached_tokens,
+                request.track_prefill_tokens,
+            ),
+        };
 
         let sequence_request = SequenceRequest {
             request_id,

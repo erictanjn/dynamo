@@ -1507,6 +1507,7 @@ mod tests {
             };
 
             Ok(WorkerSelectionResult {
+                prefill_load_tokens: None,
                 worker,
                 required_blocks: request.request_blocks(block_size),
                 effective_overlap_blocks: request.effective_overlap_blocks_for(worker),

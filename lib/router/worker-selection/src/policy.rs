@@ -72,6 +72,8 @@ pub struct RowPick {
     pub worker: WorkerWithDpRank,
     /// The picked row's total cost.
     pub cost: f64,
+    /// Equivalent prefill work supplied by a sole scorer; independent of KV residency.
+    pub prefill_load_tokens: Option<usize>,
     /// Highest `raw_cached_tokens` over the rows every filter kept.
     pub max_raw_cached_tokens: u32,
     /// The retained per-candidate costs, when a trace was requested.
@@ -746,6 +748,8 @@ impl ComposedPolicyState {
         let Self {
             picker,
             picker_inputs,
+            scorers,
+            unscored_candidates,
             candidates,
             cache_inputs,
             load_inputs,
@@ -817,6 +821,17 @@ impl ComposedPolicyState {
             }
             .into());
         };
+        // Additive score terms do not establish ownership of a workload estimate.
+        // Only a sole scorer can override the host's prefill accounting.
+        let prefill_load_tokens = if let [(inputs, scorer)] = scorers.as_slice() {
+            scorer.prefill_load_tokens(
+                request,
+                WorkerCandidates::new(unscored_candidates, *inputs, cache_snapshot, &info),
+                row,
+            )?
+        } else {
+            None
+        };
         let info = request.info();
         log_scored_candidates(info.request_id(), worker_label, candidates, row);
         tracing::trace!(
@@ -835,6 +850,7 @@ impl ComposedPolicyState {
         Ok(RowPick {
             worker: candidate.worker,
             cost: candidate.cost,
+            prefill_load_tokens,
             max_raw_cached_tokens: *max_raw_cached_tokens,
             trace,
         })

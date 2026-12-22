@@ -742,6 +742,7 @@ fn selection_result(
     kv_transfer_source: Option<KvTransferSourceChoice>,
 ) -> WorkerSelectionResult {
     WorkerSelectionResult {
+        prefill_load_tokens: None,
         worker,
         required_blocks: request.request_blocks(block_size),
         effective_overlap_blocks: request.effective_overlap_blocks_for(worker),
@@ -872,7 +873,13 @@ impl<C: WorkerConfigLike> WorkerSelector<C> for WorkerSelectionPolicy {
 
 /// What a selection picked: the rank, its cost, the trace when one was requested, and
 /// the raw cache-reuse maximum for tracked requests.
-type Picked = Option<(WorkerWithDpRank, f64, Option<SelectionTrace>, Option<usize>)>;
+type Picked = Option<(
+    WorkerWithDpRank,
+    f64,
+    Option<SelectionTrace>,
+    Option<usize>,
+    Option<usize>,
+)>;
 
 /// Drive `policy` from the host's inputs: build the request view and the row source, select,
 /// and map the pick to the host's result. Eligibility outcomes and result construction stay
@@ -916,6 +923,7 @@ fn select_with_policy<C: WorkerConfigLike>(
         Ok(RowPick {
             worker,
             cost,
+            prefill_load_tokens,
             max_raw_cached_tokens,
             trace,
         }) => Some((
@@ -927,6 +935,7 @@ fn select_with_policy<C: WorkerConfigLike>(
                 .mode
                 .is_tracked()
                 .then_some(max_raw_cached_tokens as usize),
+            prefill_load_tokens,
         )),
         Err(SelectionFailure::NoCandidates) => None,
         Err(SelectionFailure::AllFiltered) => {
@@ -952,7 +961,7 @@ fn select_reference<C: WorkerConfigLike>(
         worker_type,
     };
     let picked: Picked = pick_default_worker(&scorer, picker, &selection_request, &source)
-        .map(|(worker, cost)| (worker, cost, None, source.max_raw_cached_tokens()));
+        .map(|(worker, cost)| (worker, cost, None, source.max_raw_cached_tokens(), None));
     finish_selection(&source, worker_type, picked)
 }
 
@@ -961,7 +970,8 @@ fn finish_selection<C: WorkerConfigLike>(
     worker_type: &'static str,
     picked: Picked,
 ) -> Result<(WorkerSelectionResult, Option<SelectionTrace>), KvSchedulerError> {
-    let Some((worker, cost, selection_trace, max_raw_cached_tokens)) = picked else {
+    let Some((worker, cost, selection_trace, max_raw_cached_tokens, prefill_load_tokens)) = picked
+    else {
         return Err(source.no_candidate_error());
     };
     let kv_transfer_source = source.selected_kv_transfer_source(worker);
@@ -982,6 +992,7 @@ fn finish_selection<C: WorkerConfigLike>(
             .and_then(WorkerConfigLike::total_kv_blocks),
     };
     let result = WorkerSelectionResult {
+        prefill_load_tokens,
         log_fields: Some(log_fields),
         ..selection_result(
             source.request,

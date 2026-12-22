@@ -91,6 +91,27 @@ fn calibrated_credit_changes_only_the_shared_restore_tradeoff() {
             RoutingPartitionRef::new("model", "default"),
         ));
         assert_eq!(select(&policy), calibrated_worker);
+        let selected = policy
+            .select_worker(selection_input(&workers, &request, 3200))
+            .unwrap();
+        let expected_work = if calibrated_worker == 0 {
+            6400.0
+        } else {
+            6400.0 + (381.15862558129953 + 0.004546336639186106 * e as f64) / 0.05896678305905126
+        };
+        assert_eq!(
+            selected.prefill_load_tokens,
+            Some(expected_work.ceil() as usize)
+        );
+        // Shared KV is not made to look locally cached to the worker.
+        assert_eq!(
+            selected.cached_tokens,
+            if calibrated_worker == 0 { e } else { 0 }
+        );
+        let old_selected = old_policy
+            .select_worker(selection_input(&workers, &request, 3200))
+            .unwrap();
+        assert_eq!(old_selected.prefill_load_tokens, None);
         if e == 60800 {
             let mut smaller_alpha = profile();
             smaller_alpha["ms_per_q_token"] = json!(0.05896678305905126 / 2.0);
@@ -110,6 +131,74 @@ fn calibrated_credit_changes_only_the_shared_restore_tradeoff() {
             assert_eq!(select(&policy), calibrated_worker);
         }
         assert_eq!(select(&old_policy), old_worker);
+    }
+}
+
+#[test]
+fn booking_work_matches_score_without_including_existing_load_or_decode_cost() {
+    let mut registry = dynamo_router_policies::default_registry();
+    dynamo_router_policies::register(&mut registry).unwrap();
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        json!({"worker_selection": {"prefill": {
+            "type": "dynamo-default-cost-fn", "parameters": {
+                "shared_cache_multiplier": 0.25, "l3_restore_cost": profile()
+            }
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let config = KvRouterConfig {
+        router_policy_config: Some(file.path().display().to_string()),
+        ..Default::default()
+    };
+    let factory = registry.resolve(&config).unwrap().unwrap();
+    let policy = factory(WorkerSelectionPolicyContext::new(
+        &SelectionConfig::from(&config),
+        WorkerType::Prefill,
+        RoutingPartitionRef::new("model", "default"),
+    ));
+    // E=0, below support, negative credit, in support, upper boundary, and tail.
+    for (e, q) in [
+        (0, 0),
+        (0, 6400),
+        (1600, 0),
+        (3200, 0),
+        (60800, 6400),
+        (684800, 6400),
+        (688000, 6400),
+    ] {
+        let (workers, mut request) = fixture(1, e + q);
+        request.overlap = Default::default();
+        request.shared_cache_hits = Some(SharedCacheHits::from_ranges(
+            std::iter::once(0..(e / 1600) as u32).collect(),
+        ));
+        request.pinned_worker = Some(WorkerWithDpRank::new(0, 0));
+        for load in request.worker_loads.values_mut() {
+            *load = Default::default();
+            load.active_prefill_tokens = 12345;
+            load.active_decode_blocks = 7;
+        }
+        let selected = policy
+            .select_worker(selection_input(&workers, &request, 1600))
+            .unwrap();
+        let score = selected.log_fields.unwrap().logit;
+        let work = score * 1600.0 - 12345.0 - 7.0 * 1600.0;
+        assert_eq!(
+            selected.prefill_load_tokens,
+            Some(work.ceil() as usize),
+            "E={e}"
+        );
+        assert_eq!(selected.cached_tokens, 0);
+        if e > 0 && e <= 3200 {
+            assert!(selected.prefill_load_tokens.unwrap() > request.isl_tokens);
+        }
+        request.track_prefill_tokens = false;
+        let selected = policy
+            .select_worker(selection_input(&workers, &request, 1600))
+            .unwrap();
+        assert_eq!(selected.prefill_load_tokens, None);
     }
 }
 

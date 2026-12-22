@@ -93,6 +93,22 @@ pub trait WorkerScorer: Send + Sync {
         candidates: WorkerCandidates<'_>,
         costs: &mut [f64],
     ) -> Result<(), WorkerSelectionPolicyError>;
+
+    /// Optional equivalent prefill work for the selected row, in token units.
+    ///
+    /// Called after picking, against the same borrowed snapshot and declared inputs as
+    /// `score`, only for a policy with exactly one scorer. `None` retains host accounting.
+    /// `Some(0)` books no prefill work. A restore fee may exceed the physical prompt size.
+    /// This estimate affects active prefill load until completion or cancellation; it does
+    /// not change cache residency, KV allocation, or the engine's cached-token hints.
+    fn prefill_load_tokens(
+        &self,
+        _request: &WorkerSelectionRequest<'_>,
+        _candidates: WorkerCandidates<'_>,
+        _selected_row: usize,
+    ) -> Result<Option<usize>, WorkerSelectionPolicyError> {
+        Ok(None)
+    }
 }
 
 /// Filters run in declaration order for each candidate. Callback order across different

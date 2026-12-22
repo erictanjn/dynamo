@@ -193,6 +193,17 @@ Dynamo calls `score` once per scorer after filtering. The output slice matches t
 
 A policy can stack multiple scorers. Dynamo calls them in declaration order and adds their costs. Dynamo rejects a non-finite contribution or total.
 
+A policy with one scorer can also implement `WorkerScorer::prefill_load_tokens`.
+After the picker selects a row, Dynamo calls this method against the same candidate
+snapshot and the scorer's declared inputs. Return `Some(tokens)` to book equivalent
+prefill work in whole token units, or `None` to retain the host's accounting.
+`Some(0)` books no prefill work. Restore blocking can make the estimate exceed the
+physical input length. The reservation remains until prefill completion or
+cancellation, without a compute-only time decay. This estimate changes active
+prefill load; it does not change cached-token hints, KV allocation, or residency.
+Stacked scorers retain host accounting because additive costs do not identify
+which scorer owns the work estimate.
+
 ### Pick a Worker
 
 A picker makes the final choice after filtering and scoring. It sees every remaining worker and its total cost, then returns one row index. Most policies pick the lowest cost, but a picker can instead sample, break ties, or use policy-local state.

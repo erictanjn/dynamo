@@ -158,6 +158,8 @@ pub struct PotentialLoad {
 
 #[derive(Debug)]
 pub struct WorkerSelectionResult {
+    /// Policy-estimated prefill work, separate from cache and physical block accounting.
+    pub prefill_load_tokens: Option<usize>,
     /// The full worker information including dp_rank
     pub worker: WorkerWithDpRank,
 

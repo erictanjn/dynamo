@@ -271,6 +271,64 @@ impl<const REQUEST_COST: bool, const SHARED_CREDIT: bool> WorkerScorer
         }
         Ok(())
     }
+
+    fn prefill_load_tokens(
+        &self,
+        request: &WorkerSelectionRequest<'_>,
+        candidates: WorkerCandidates<'_>,
+        selected_row: usize,
+    ) -> Result<Option<usize>, WorkerSelectionPolicyError> {
+        let Some(model) = &self.l3_restore_cost else {
+            return Ok(None);
+        };
+        if self.is_decode || !request.tracks_prefill_tokens() {
+            return Ok(None);
+        }
+        let prepared = self.prepare(request, candidates)?;
+        let candidate = candidates.get(selected_row).ok_or_else(|| {
+            WorkerSelectionPolicyError::failed("selected prefill row unavailable")
+        })?;
+        let Some(cache) = candidate.cache() else {
+            return Ok(None);
+        };
+        let load = candidate.load().ok_or_else(|| {
+            WorkerSelectionPolicyError::failed("selected prefill load unavailable")
+        })?;
+        let (estimated_overlap, _) = cache.accounting_cache_estimate();
+        let device = if cache.has_tier_matches() {
+            cache.device_overlap_blocks()
+        } else {
+            estimated_overlap
+        };
+        let local = device + cache.host_overlap_blocks() + cache.disk_overlap_blocks();
+        let shared = cache.shared_hits().map_or(0, |hits| {
+            hits.loadable_beyond(local.round().max(0.0) as u32)
+        });
+        let block_size = f64::from(request.block_size());
+        let decay = if prepared.needs_decay {
+            let excess = prepared.block_size.divide(
+                load.active_prefill_tokens()
+                    .saturating_sub(prepared.min_prefill) as f64,
+            );
+            1.0 / (1.0 + self.overlap_score_credit_decay * prepared.request_blocks.divide(excess))
+        } else {
+            1.0
+        };
+        let local_credit = (prepared.overlap_credit * decay * device
+            + self.host_cache_hit_weight * cache.host_overlap_blocks()
+            + self.disk_cache_hit_weight * cache.disk_overlap_blocks())
+            * block_size;
+        let credit = local_credit + model.net_credit(f64::from(shared) * block_size);
+        // Keep negative restore credit: short restores can cost more than recomputing
+        // their prefix. Round up once, since the booking registry stores whole tokens.
+        let work = (request.info().isl_tokens() as f64 - credit).max(0.0);
+        if !work.is_finite() || work >= usize::MAX as f64 {
+            return Err(WorkerSelectionPolicyError::failed(
+                "equivalent prefill work exceeds token accounting range",
+            ));
+        }
+        Ok(Some(work.ceil() as usize))
+    }
 }
 
 #[cfg(test)]
